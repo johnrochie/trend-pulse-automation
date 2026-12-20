@@ -18,7 +18,7 @@ class ArticleGenerator {
       const response = await axios.post(
         `${this.baseUrl}/chat/completions`,
         {
-          model: 'deepseek-v4-flash',
+          model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
           thinking: { type: 'disabled' },
           messages: [
             {
