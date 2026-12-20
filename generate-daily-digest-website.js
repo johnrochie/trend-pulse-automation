@@ -17,7 +17,7 @@
 const ARTICLES_URL =
   process.env.ARTICLES_URL ||
   'https://raw.githubusercontent.com/johnrochie/trend-pulse/main/automation-output.json';
-const DEEPSEEK_API = 'https://api.deepseek.com/v1/chat/completions';
+const DEEPSEEK_API = 'https://api.deepseek.com/chat/completions';
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -115,7 +115,7 @@ async function callDeepSeek(prompt, apiKey) {
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
-      model: 'deepseek-v4-flash',
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
       thinking: { type: 'disabled' },
       messages: [
         {

@@ -32,6 +32,8 @@ const CONFIG = {
   deepseek: {
     key: process.env.DEEPSEEK_API_KEY,
     baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+    // Official Flash id as of 2026-09; legacy deepseek-v4-flash is retired and only temporarily aliased.
+    model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
     maxTokens: parseInt(process.env.MAX_TOKENS || '2500'),
     temperature: 0.7,
   },
@@ -61,14 +63,21 @@ function hashUrl(url) {
   return Math.abs(hash).toString(16);
 }
 
-function makeSlug(title) {
-  return title
+function makeSlug(title, maxLength = 60) {
+  const slug = String(title || '')
     .toLowerCase()
     .replace(/[^\w\s-]/g, '')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
-    .substring(0, 60)
-    .replace(/-$/, '');
+    .replace(/^-+|-+$/g, '');
+
+  if (slug.length <= maxLength) return slug;
+
+  // Truncate on a hyphen so future slugs never cut mid-word or end with '-'.
+  const truncated = slug.slice(0, maxLength);
+  const lastHyphen = truncated.lastIndexOf('-');
+  const clean = (lastHyphen > 0 ? truncated.slice(0, lastHyphen) : truncated).replace(/-+$/g, '');
+  return clean;
 }
 
 function calcReadTime(content) {
@@ -132,13 +141,16 @@ async function fetchCategory(category) {
         pageSize: CONFIG.newsapi.pageSize,
         apiKey: CONFIG.newsapi.key,
       },
+      timeout: 30000,
     });
     if (res.data.status !== 'ok') throw new Error(res.data.message);
     console.log(`  ✅ ${category}: ${res.data.articles.length} articles`);
-    return res.data.articles.map(a => ({ ...a, category }));
+    return { articles: res.data.articles.map(a => ({ ...a, category })), error: null };
   } catch (err) {
-    console.error(`  ❌ ${category}: ${err.message}`);
-    return [];
+    const status = err.response?.status;
+    const detail = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+    console.error(`  ❌ ${category}: ${status ? `HTTP ${status} ` : ''}${detail}`);
+    return { articles: [], error: detail };
   }
 }
 
@@ -147,14 +159,20 @@ async function fetchNews(processedUrls) {
   console.log(`  Categories: ${CONFIG.newsapi.categories.join(', ')}`);
 
   const byCategory = [];
+  let failedCategories = 0;
 
   for (const category of CONFIG.newsapi.categories) {
-    const articles = await fetchCategory(category);
+    const { articles, error } = await fetchCategory(category);
+    if (error) failedCategories += 1;
     const filtered = articles.filter(
       a => a.url && a.title && a.title !== '[Removed]' && !processedUrls.has(a.url)
     );
     byCategory.push(filtered);
     await sleep(500); // brief pause between NewsAPI calls
+  }
+
+  if (failedCategories === CONFIG.newsapi.categories.length) {
+    throw new Error('NewsAPI requests failed for every category. Check NEWSAPI_KEY, quota, and plan status.');
   }
 
   // Interleave round-robin across categories so a downstream slice(0, N)
@@ -248,9 +266,9 @@ async function generateArticle(rawArticle) {
     console.log(`  🤖 ${rawArticle.title.substring(0, 70)}...`);
 
     const res = await axios.post(
-      `${CONFIG.deepseek.baseUrl}/v1/chat/completions`,
+      `${CONFIG.deepseek.baseUrl}/chat/completions`,
       {
-        model: 'deepseek-v4-flash',
+        model: CONFIG.deepseek.model,
         thinking: { type: 'disabled' },
         messages: [
           {
@@ -267,6 +285,7 @@ async function generateArticle(rawArticle) {
           Authorization: `Bearer ${CONFIG.deepseek.key}`,
           'Content-Type': 'application/json',
         },
+        timeout: 120000,
       }
     );
 
@@ -309,7 +328,8 @@ async function generateArticle(rawArticle) {
       color: categoryColor(rawArticle.category),
     };
   } catch (err) {
-    console.error(`  ❌ Generation failed: ${err.message}`);
+    const status = err.response?.status;
+    console.error(`  ❌ Generation failed: ${status ? `HTTP ${status} ` : ''}${err.message}`);
     if (err.response?.data) {
       console.error(`     API response: ${JSON.stringify(err.response.data)}`);
     }
@@ -346,6 +366,7 @@ async function fetchCurrentOutput() {
         Authorization: `token ${CONFIG.github.token}`,
         Accept: 'application/vnd.github.v3+json',
       },
+      timeout: 30000,
     });
     const content = Buffer.from(res.data.content, 'base64').toString('utf8');
     const data = JSON.parse(content);
@@ -403,6 +424,7 @@ async function pushToGitHub(articles, sha) {
       Authorization: `token ${CONFIG.github.token}`,
       'Content-Type': 'application/json',
     },
+    timeout: 30000,
   });
 }
 
@@ -476,11 +498,18 @@ async function main() {
   console.log('═'.repeat(60));
 }
 
-main().catch(err => {
-  console.error('\n💥 FATAL ERROR:', err.message);
-  if (err.response?.data) {
-    console.error('   API response:', JSON.stringify(err.response.data, null, 2));
-  }
-  console.error(err.stack);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch(err => {
+    console.error('\n💥 FATAL ERROR:', err.message);
+    if (err.response?.status) {
+      console.error(`   HTTP ${err.response.status}`);
+    }
+    if (err.response?.data) {
+      console.error('   API response:', JSON.stringify(err.response.data, null, 2));
+    }
+    console.error(err.stack);
+    process.exit(1);
+  });
+}
+
+module.exports = { makeSlug };

@@ -29,7 +29,8 @@ class GitHubUpdater {
     this.outputFile = 'automation-output.json';
     this.maxArticles = 200; // Initial limit before final trim (trimArticles handles final limit)
     this.gitUser = process.env.GIT_USER || 'johnrochie';
-    this.gitEmail = process.env.GIT_EMAIL || 'john.roche@ictservices.ie';
+    // Prefer GIT_EMAIL; otherwise use the account noreply address (never a work email).
+    this.gitEmail = process.env.GIT_EMAIL || 'johnrochie@users.noreply.github.com';
     this.githubToken = process.env.GITHUB_TOKEN || '';
   }
 
